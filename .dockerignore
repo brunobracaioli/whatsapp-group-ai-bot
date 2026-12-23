@@ -1,0 +1,23 @@
+# Never bake these into the image — they live in the host's root-only .env (compose env_file)
+.env
+.env.*
+
+# VCS and IDE
+.git/
+.gitignore
+.vscode/
+.idea/
+
+# Local tooling and build output (the image builds its own)
+node_modules/
+dist/
+*.log
+
+# Not needed at runtime
+docs/
+Dockerfile
+.dockerignore
+docker-compose.yml
+
+# Admin dashboard — a separate Vercel deployable, never part of the worker image
+dashboard/

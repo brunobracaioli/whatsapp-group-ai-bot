@@ -1,0 +1,55 @@
+# Production runtime for the WhatsApp worker on a single VPS.
+# See SPEC §9 and docs/adr/0004-host-on-vps-docker-compose.md.
+#
+#   docker compose up -d --build   # build + (re)start
+#   docker compose logs -f worker  # follow logs (pairing code shows up here)
+#   docker compose down            # graceful stop (SIGTERM -> sock.end())
+#
+# Invariant: EXACTLY ONE copy of this worker may run against the same
+# `wa_auth_state` (Supabase). Two instances fight over the WhatsApp session.
+
+services:
+  worker:
+    build: .
+    image: whatsapp-group-ai-bot:latest
+    container_name: whatsapp-group-ai-bot
+
+    # The watchdog and the loggedOut path recover by exiting with code 1 and
+    # relying on the platform to restart the process (SPEC Slice A).
+    # `unless-stopped` also brings the worker back after a host reboot.
+    restart: unless-stopped
+
+    # Secrets: a root-only file next to this compose file (chmod 600), never
+    # committed and never baked into the image (.dockerignore excludes .env*).
+    # Same keys as .env.example.
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      TZ: America/Sao_Paulo # daily 00:05 / weekly Sun 20:00 crons run in this zone
+
+    # Outbound-only worker: NO `ports:` — nothing listens, nothing is exposed.
+
+    # Graceful shutdown: tini forwards SIGTERM, main.ts calls sock.end() and
+    # exits ~1s later. Give it margin before SIGKILL.
+    stop_grace_period: 20s
+
+    # Hardening — the worker writes nothing to disk (auth state in Supabase,
+    # logs to stdout) and needs no Linux capabilities.
+    read_only: true
+    tmpfs:
+      - /tmp # REQUIRED: Baileys encrypts outgoing media (TTS voice notes) via os.tmpdir()
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+    # The worker runs comfortably in 512 MB. The cap turns a slow memory leak into an
+    # OOM-kill + automatic restart instead of degrading the whole host.
+    mem_limit: 1g
+
+    # Bounded log files so pino's stdout can never fill the disk.
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '5'
