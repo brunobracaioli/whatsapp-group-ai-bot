@@ -111,3 +111,7 @@ npm run build       # compiles to dist/
 - Group messages, files and web pages are treated as untrusted data, to resist
   prompt injection. Threat models are in `docs/security/threats/`.
 - The worker opens no ports. Replies are rate-limited per person and slightly delayed.
+
+## License
+
+[MIT](./LICENSE)
