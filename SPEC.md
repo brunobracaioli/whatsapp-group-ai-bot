@@ -353,6 +353,8 @@ WATCHDOG_MAX_PROBE_FAILURES=3    # probes falhos consecutivos → process.exit(1
 Requisitos:
 - Auth state custom (`AuthenticationState`) lendo/escrevendo em `wa_auth_state` (serialização com `BufferJSON`).
 - Primeiro boot sem creds: gerar **pairing code** (`requestPairingCode(WA_PHONE_NUMBER)`) e logar o código de 8 dígitos (QR é inviável em `docker compose logs`).
+  - **Um código por socket:** cada novo pedido invalida o anterior, então o refresh do `qr` não gera outro código. Quando o socket expira, a reconexão oferece um novo.
+  - **Pareamento incompleto** (creds sem `account`) é descartado antes de cada conexão, para registrar de novo em vez de tentar login.
 - `connection.update`: tratar `close` via `DisconnectReason`. Se `loggedOut` → parar e alertar (precisa re-parear); senão → reconnect com backoff exponencial (cap ~60s).
 - Shutdown gracioso (SIGINT/SIGTERM): `sock.end()` — **nunca** `logout()` (logout desvincula o device e força re-pareamento).
 - **Watchdog de liveness** (ver abaixo): detecta socket morto que **não** emitiu `close`.
