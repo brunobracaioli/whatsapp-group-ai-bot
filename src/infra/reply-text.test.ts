@@ -54,3 +54,8 @@ test('joinTextBlocks: citation-fragmented text blocks rejoin into continuous pro
   ];
   assert.equal(joinTextBlocks(content), 'O projeto usa TypeScript e Node em produção.');
 });
+
+test('joinTextBlocks: a leading thinking block does not hide the answer', () => {
+  const thinking = { type: 'thinking', thinking: '', signature: 's' } as Anthropic.ContentBlock;
+  assert.equal(joinTextBlocks([thinking, text('resumo do dia')]), 'resumo do dia');
+});

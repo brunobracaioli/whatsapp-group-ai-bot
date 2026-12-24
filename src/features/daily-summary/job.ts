@@ -18,7 +18,8 @@ import {
 } from './prompt.js';
 
 const log = logger.child({ module: 'daily-summary' });
-const MAX_SUMMARY_TOKENS = 1500;
+// Ceiling, not a target. Thinking tokens count towards it, so leave headroom.
+const MAX_SUMMARY_TOKENS = 4096;
 
 /**
  * Summarise one group-day. Fast path (the common case): the whole transcript
