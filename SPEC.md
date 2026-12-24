@@ -97,6 +97,7 @@ src/
     whatsapp/
       socket.ts       # makeWASocket + lifecycle
       auth-state.ts   # adapter de AuthenticationState -> Supabase
+      auth-mirror.ts  # espelho em memória (write-through) do auth state
       reconnect.ts    # backoff + DisconnectReason
       pairing.ts      # pairing code (headless)
     ingestion/
@@ -352,6 +353,7 @@ WATCHDOG_MAX_PROBE_FAILURES=3    # probes falhos consecutivos → process.exit(1
 
 Requisitos:
 - Auth state custom (`AuthenticationState`) lendo/escrevendo em `wa_auth_state` (serialização com `BufferJSON`).
+  - **Espelho em memória:** a tabela inteira é carregada no boot e as leituras (inclusive de chave ausente) saem da memória; toda escrita continua indo para o banco. Sem isso, o primeiro envio a um grupo faz uma consulta por aparelho, em sequência: minutos num grupo grande, com as outras respostas na fila. Só é válido com **uma** instância; editar `wa_auth_state` à mão exige reiniciar o worker.
 - Primeiro boot sem creds: gerar **pairing code** (`requestPairingCode(WA_PHONE_NUMBER)`) e logar o código de 8 dígitos (QR é inviável em `docker compose logs`).
   - **Um código por socket:** cada novo pedido invalida o anterior, então o refresh do `qr` não gera outro código. Quando o socket expira, a reconexão oferece um novo.
   - **Pareamento incompleto** (creds sem `account`) é descartado antes de cada conexão, para registrar de novo em vez de tentar login.

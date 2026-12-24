@@ -1,6 +1,5 @@
 import {
   initAuthCreds,
-  BufferJSON,
   proto,
   type AuthenticationCreds,
   type AuthenticationState,
@@ -9,11 +8,13 @@ import {
 import { supabase } from '../../infra/supabase.js';
 import { logger } from '../../config/logger.js';
 import { withRetry } from '../../shared/retry.js';
+import { loadAuthMirror, type AuthRow, type AuthRowStore } from './auth-mirror.js';
 
 /**
  * Baileys auth state backed by the `wa_auth_state` Supabase table (SPEC §5),
  * replacing `useMultiFileAuthState`. The container is stateless (no volume),
- * so creds + signal keys live in Postgres.
+ * so creds + signal keys live in Postgres. Reads come from an in-memory mirror
+ * loaded at boot (`auth-mirror.ts`); every write still goes to the table.
  *
  * Keys are stored as `creds` and `<type>-<id>`. Values round-trip through
  * `BufferJSON` so `Buffer`/`Uint8Array` material survives the jsonb column.
@@ -24,28 +25,36 @@ import { withRetry } from '../../shared/retry.js';
 const TABLE = 'wa_auth_state';
 const log = logger.child({ module: 'wa-auth-state' });
 
-async function readRow(key: string): Promise<unknown | undefined> {
-  const { data, error } = await supabase.from(TABLE).select('value').eq('key', key).maybeSingle();
-  if (error) throw new Error(`wa_auth_state read failed for ${key}: ${error.message}`, { cause: error });
-  if (!data) return undefined;
-  // `value` is stored as the BufferJSON-serialized object; revive Buffers.
-  return JSON.parse(JSON.stringify(data.value), BufferJSON.reviver);
-}
+// Rows per request while loading the table at boot (PostgREST caps pages at 1000).
+const LOAD_PAGE_SIZE = 500;
 
-async function writeRow(key: string, value: unknown): Promise<void> {
-  // Round-trip through the replacer so Buffers become `{type:'Buffer',data:[…]}`
-  // plain JSON before they hit the jsonb column.
-  const serialized = JSON.parse(JSON.stringify(value, BufferJSON.replacer));
-  const { error } = await supabase
-    .from(TABLE)
-    .upsert({ key, value: serialized, updated_at: new Date().toISOString() }, { onConflict: 'key' });
-  if (error) throw new Error(`wa_auth_state write failed for ${key}: ${error.message}`);
-}
-
-async function deleteRow(key: string): Promise<void> {
-  const { error } = await supabase.from(TABLE).delete().eq('key', key);
-  if (error) throw new Error(`wa_auth_state delete failed for ${key}: ${error.message}`);
-}
+const rowStore: AuthRowStore = {
+  // Boot-time only — tolerate transient egress/DNS warmup.
+  loadPage: (after) =>
+    withRetry(
+      async () => {
+        const { data, error } = await supabase
+          .from(TABLE)
+          .select('key, value')
+          .gt('key', after)
+          .order('key')
+          .limit(LOAD_PAGE_SIZE);
+        if (error) throw new Error(`wa_auth_state load failed: ${error.message}`, { cause: error });
+        return data as AuthRow[];
+      },
+      { retries: 6, baseMs: 1000, maxMs: 15_000, label: 'wa_auth_state initial load' },
+    ),
+  write: async ({ key, value }) => {
+    const { error } = await supabase
+      .from(TABLE)
+      .upsert({ key, value, updated_at: new Date().toISOString() }, { onConflict: 'key' });
+    if (error) throw new Error(`wa_auth_state write failed for ${key}: ${error.message}`);
+  },
+  remove: async (key) => {
+    const { error } = await supabase.from(TABLE).delete().eq('key', key);
+    if (error) throw new Error(`wa_auth_state delete failed for ${key}: ${error.message}`);
+  },
+};
 
 export interface SupabaseAuthState {
   state: AuthenticationState;
@@ -53,13 +62,9 @@ export interface SupabaseAuthState {
 }
 
 export async function useSupabaseAuthState(): Promise<SupabaseAuthState> {
-  // First DB call at boot — tolerate transient egress/DNS warmup.
-  const stored = (await withRetry(() => readRow('creds'), {
-    retries: 6,
-    baseMs: 1000,
-    maxMs: 15_000,
-    label: 'wa_auth_state initial read',
-  })) as AuthenticationCreds | undefined;
+  const mirror = await loadAuthMirror(rowStore);
+  log.info({ rows: mirror.size }, 'auth state loaded');
+  const stored = mirror.read('creds') as AuthenticationCreds | undefined;
   const creds: AuthenticationCreds = stored ?? initAuthCreds();
 
   const state: AuthenticationState = {
@@ -67,19 +72,15 @@ export async function useSupabaseAuthState(): Promise<SupabaseAuthState> {
     keys: {
       get: async <T extends keyof SignalDataTypeMap>(type: T, ids: string[]) => {
         const result: { [id: string]: SignalDataTypeMap[T] } = {};
-        await Promise.all(
-          ids.map(async (id) => {
-            let value = await readRow(`${type}-${id}`);
-            if (value === undefined) return;
-            if (type === 'app-state-sync-key') {
-              // App-state sync keys must be re-wrapped or sync silently breaks.
-              value = proto.Message.AppStateSyncKeyData.fromObject(
-                value as Record<string, unknown>,
-              );
-            }
-            result[id] = value as SignalDataTypeMap[T];
-          }),
-        );
+        for (const id of ids) {
+          let value = mirror.read(`${type}-${id}`);
+          if (value === undefined) continue;
+          if (type === 'app-state-sync-key') {
+            // App-state sync keys must be re-wrapped or sync silently breaks.
+            value = proto.Message.AppStateSyncKeyData.fromObject(value as Record<string, unknown>);
+          }
+          result[id] = value as SignalDataTypeMap[T];
+        }
         return result;
       },
       set: async (data) => {
@@ -90,7 +91,7 @@ export async function useSupabaseAuthState(): Promise<SupabaseAuthState> {
           for (const id of Object.keys(entries)) {
             const value = entries[id];
             const key = `${type}-${id}`;
-            tasks.push(value ? writeRow(key, value) : deleteRow(key));
+            tasks.push(value ? mirror.write(key, value) : mirror.remove(key));
           }
         }
         await Promise.all(tasks);
@@ -100,7 +101,7 @@ export async function useSupabaseAuthState(): Promise<SupabaseAuthState> {
 
   return {
     state,
-    saveCreds: () => writeRow('creds', state.creds),
+    saveCreds: () => mirror.write('creds', state.creds),
   };
 }
 
