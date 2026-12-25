@@ -9,6 +9,7 @@ import { env } from '../../config/env.js';
 import { logger } from '../../config/logger.js';
 import { useSupabaseAuthState, wipeAuthState } from './auth-state.js';
 import { logPairingCode } from './pairing.js';
+import { createPairingGate, resetUnfinishedPairing } from './pairing-state.js';
 import { decideReconnect } from './reconnect.js';
 
 const log = logger.child({ module: 'wa-socket' });
@@ -62,11 +63,12 @@ export async function connectWhatsApp(registerHandlers: HandlerRegistrar): Promi
   let sock: WASocket;
   let attempt = 0;
   let stopped = false;
-  let lastPairingAt = 0;
   // Refreshed by EVERY socket event — the watchdog's passive liveness signal.
   let lastEventAt = Date.now();
 
   const start = async (): Promise<void> => {
+    if (resetUnfinishedPairing(state.creds)) log.warn('previous pairing never completed — starting a new one');
+    const pairingGate = createPairingGate();
     sock = makeWASocket({
       version,
       logger,
@@ -96,16 +98,13 @@ export async function connectWhatsApp(registerHandlers: HandlerRegistrar): Promi
 
       // The `qr` event signals the socket reached the registration step and the
       // WebSocket is open — the only safe moment to request a pairing code
-      // (requesting earlier throws "Connection Closed"). WhatsApp expires unused
-      // codes every few minutes and `qr` refreshes across reconnects, so request
-      // a FRESH code on each qr (throttled), not just once — otherwise after the
-      // first code expires the user is left with no valid code.
-      if (qr && !sock.authState.creds.registered) {
-        const now = Date.now();
-        if (now - lastPairingAt > 15_000) {
-          lastPairingAt = now;
-          void logPairingCode(sock);
-        }
+      // (requesting earlier throws "Connection Closed"). Request ONE code per
+      // socket: a new request invalidates the code the user may be typing. When
+      // the QR refs run out the socket closes and the reconnect offers a new code.
+      if (qr && !sock.authState.creds.registered && pairingGate.tryAcquire()) {
+        void logPairingCode(sock).then((ok) => {
+          if (!ok) pairingGate.release();
+        });
       }
 
       if (connection === 'open') {

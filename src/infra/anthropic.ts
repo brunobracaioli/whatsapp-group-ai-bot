@@ -63,9 +63,9 @@ function buildUserContent(
 
 /**
  * Call Claude with a system prompt + a single user message and return the
- * first text block. Centralises the `content[0].type === 'text'` guard so
- * callers never index a non-text block (tool_use / thinking). Used by the
- * daily/weekly summaries (text-only).
+ * text answer. Reads ALL text blocks: newer models put a `thinking` block first,
+ * so `content[0]` alone would yield an empty summary. Used by the daily/weekly
+ * summaries (text-only).
  */
 export async function completeText(params: {
   model: string;
@@ -81,8 +81,13 @@ export async function completeText(params: {
     messages: [{ role: 'user', content: buildUserContent(params.user, params.images) }],
   });
 
-  const first = resp.content[0];
-  return first?.type === 'text' ? first.text.trim() : '';
+  if (resp.stop_reason === 'max_tokens') {
+    log.warn(
+      { outputTokens: resp.usage?.output_tokens, maxTokens: params.maxTokens },
+      'completion hit max_tokens — answer may be truncated',
+    );
+  }
+  return joinTextBlocks(resp.content);
 }
 
 /** A group reply, either to be sent as text or synthesized to a voice note. */

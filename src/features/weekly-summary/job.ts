@@ -9,7 +9,8 @@ import { upsertWeeklySummary } from './repository.js';
 import { WEEKLY_SUMMARY_SYSTEM_PROMPT, buildWeeklyUserPrompt } from './prompt.js';
 
 const log = logger.child({ module: 'weekly-summary' });
-const MAX_WEEKLY_TOKENS = 2000;
+// Ceiling, not a target. Thinking tokens count towards it, so leave headroom.
+const MAX_WEEKLY_TOKENS = 4096;
 
 /**
  * Consolidate the last 7 daily summaries per group into a weekly summary

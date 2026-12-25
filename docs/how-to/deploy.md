@@ -53,7 +53,7 @@ chmod 600 .env     # readable by root only
 ```
 
 Same keys as local `.env.local` (`ANTHROPIC_API_KEY`, `SUPABASE_URL`,
-`SUPABASE_SERVICE_ROLE_KEY`, `WA_PHONE_NUMBER`, `BOT_OWNER_JID`, models, and the
+`SUPABASE_SECRET_KEY`, `WA_PHONE_NUMBER`, `BOT_OWNER_JID`, models, and the
 optional OpenAI/ElevenLabs keys). `NODE_ENV` and `TZ` are set in
 `docker-compose.yml`. Behaviour knobs have defaults in `src/config/env.ts`.
 

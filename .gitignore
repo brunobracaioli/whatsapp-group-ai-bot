@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+.env.local
 secrets/
 *.pem
 *.key
@@ -29,3 +30,4 @@ Thumbs.db
 .idea/
 .vscode/
 *.log
+.mcp.local.json

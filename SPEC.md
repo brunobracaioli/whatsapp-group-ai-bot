@@ -97,6 +97,7 @@ src/
     whatsapp/
       socket.ts       # makeWASocket + lifecycle
       auth-state.ts   # adapter de AuthenticationState -> Supabase
+      auth-mirror.ts  # espelho em memória (write-through) do auth state
       reconnect.ts    # backoff + DisconnectReason
       pairing.ts      # pairing code (headless)
     ingestion/
@@ -241,11 +242,11 @@ create table if not exists agent_settings (
 # --- Anthropic ---
 ANTHROPIC_API_KEY=
 # resposta no grupo (ex: modelo forte)
-AI_MODEL=
+AI_MODEL=claude-sonnet-5-6
 # resumo diário (ex: modelo barato/rápido)
-SUMMARY_MODEL=
+SUMMARY_MODEL=claude-sonnet-5-6
 # resumo semanal (meta-resumo)
-WEEKLY_MODEL=
+WEEKLY_MODEL=claude-sonnet-5-6
 
 # --- OpenAI (STT — transcrição de notas de voz) ---
 # obrigatório quando STT_ENABLED=true
@@ -275,8 +276,8 @@ TTS_ENABLED=true          # permitir resposta em áudio; key + voz obrigatórios
 ELEVENLABS_API_KEY=
 # obrigatório quando TTS_ENABLED=true (voz usada)
 ELEVENLABS_VOICE_ID=
-ELEVENLABS_MODEL_ID=eleven_flash_v2_5  # modelo TTS de baixa latência
-TTS_MAX_CHARS=800         # acima disso, responde em texto (guarda de custo)
+ELEVENLABS_MODEL_ID=eleven_v4  # modelo TTS (eleven_flash_v2_5 tem latência menor)
+TTS_MAX_CHARS=1200        # acima disso, responde em texto (guarda de custo)
 
 # --- Consulta de resumos por intervalo (tool fetch_daily_summaries) ---
 # Mention-only / on-demand: o modelo busca dailies já salvos quando pedem um recap
@@ -298,7 +299,7 @@ WEB_BLOCKED_DOMAINS=
 
 # --- Supabase ---
 SUPABASE_URL=
-SUPABASE_SERVICE_ROLE_KEY=
+SUPABASE_SECRET_KEY=
 
 # --- WhatsApp / Bot ---
 # número do bot (E.164, p/ pairing code) ex: 5511999999999
@@ -352,7 +353,10 @@ WATCHDOG_MAX_PROBE_FAILURES=3    # probes falhos consecutivos → process.exit(1
 
 Requisitos:
 - Auth state custom (`AuthenticationState`) lendo/escrevendo em `wa_auth_state` (serialização com `BufferJSON`).
+  - **Espelho em memória:** a tabela inteira é carregada no boot e as leituras (inclusive de chave ausente) saem da memória; toda escrita continua indo para o banco. Sem isso, o primeiro envio a um grupo faz uma consulta por aparelho, em sequência: minutos num grupo grande, com as outras respostas na fila. Só é válido com **uma** instância; editar `wa_auth_state` à mão exige reiniciar o worker.
 - Primeiro boot sem creds: gerar **pairing code** (`requestPairingCode(WA_PHONE_NUMBER)`) e logar o código de 8 dígitos (QR é inviável em `docker compose logs`).
+  - **Um código por socket:** cada novo pedido invalida o anterior, então o refresh do `qr` não gera outro código. Quando o socket expira, a reconexão oferece um novo.
+  - **Pareamento incompleto** (creds sem `account`) é descartado antes de cada conexão, para registrar de novo em vez de tentar login.
 - `connection.update`: tratar `close` via `DisconnectReason`. Se `loggedOut` → parar e alertar (precisa re-parear); senão → reconnect com backoff exponencial (cap ~60s).
 - Shutdown gracioso (SIGINT/SIGTERM): `sock.end()` — **nunca** `logout()` (logout desvincula o device e força re-pareamento).
 - **Watchdog de liveness** (ver abaixo): detecta socket morto que **não** emitiu `close`.
