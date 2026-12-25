@@ -242,11 +242,11 @@ create table if not exists agent_settings (
 # --- Anthropic ---
 ANTHROPIC_API_KEY=
 # resposta no grupo (ex: modelo forte)
-AI_MODEL=
+AI_MODEL=claude-sonnet-5-6
 # resumo diário (ex: modelo barato/rápido)
-SUMMARY_MODEL=
+SUMMARY_MODEL=claude-sonnet-5-6
 # resumo semanal (meta-resumo)
-WEEKLY_MODEL=
+WEEKLY_MODEL=claude-sonnet-5-6
 
 # --- OpenAI (STT — transcrição de notas de voz) ---
 # obrigatório quando STT_ENABLED=true
@@ -276,8 +276,8 @@ TTS_ENABLED=true          # permitir resposta em áudio; key + voz obrigatórios
 ELEVENLABS_API_KEY=
 # obrigatório quando TTS_ENABLED=true (voz usada)
 ELEVENLABS_VOICE_ID=
-ELEVENLABS_MODEL_ID=eleven_flash_v2_5  # modelo TTS de baixa latência
-TTS_MAX_CHARS=800         # acima disso, responde em texto (guarda de custo)
+ELEVENLABS_MODEL_ID=eleven_v4  # modelo TTS (eleven_flash_v2_5 tem latência menor)
+TTS_MAX_CHARS=1200        # acima disso, responde em texto (guarda de custo)
 
 # --- Consulta de resumos por intervalo (tool fetch_daily_summaries) ---
 # Mention-only / on-demand: o modelo busca dailies já salvos quando pedem um recap
@@ -299,7 +299,7 @@ WEB_BLOCKED_DOMAINS=
 
 # --- Supabase ---
 SUPABASE_URL=
-SUPABASE_SERVICE_ROLE_KEY=
+SUPABASE_SECRET_KEY=
 
 # --- WhatsApp / Bot ---
 # número do bot (E.164, p/ pairing code) ex: 5511999999999
