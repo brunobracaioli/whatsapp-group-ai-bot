@@ -1,13 +1,8 @@
-import {
-  downloadContentFromMessage,
-  downloadMediaMessage,
-  type WAMessage,
-  type WASocket,
-  type proto,
-} from '@whiskeysockets/baileys';
+import type { WAMessage, proto } from '@whiskeysockets/baileys';
 import { env } from '../../config/env.js';
 import { logger } from '../../config/logger.js';
 import type { PdfDocument } from '../../infra/anthropic.js';
+import { downloadMedia, MediaTooLargeError } from '../whatsapp/media.js';
 import { getDocumentMessage } from '../whatsapp/message.js';
 import { getContextInfo } from './mention.js';
 import { classifyPdf, type PdfCaps, type PdfMeta } from './pdf-policy.js';
@@ -33,12 +28,6 @@ function metaOf(doc: proto.Message.IDocumentMessage): PdfMeta {
   };
 }
 
-async function streamToBuffer(stream: AsyncIterable<Uint8Array>): Promise<Buffer> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of stream) chunks.push(Buffer.from(chunk));
-  return Buffer.concat(chunks);
-}
-
 /**
  * Outcome of resolving the PDF a mention is about:
  *   - `ok`        → a base64 PDF within caps, ready for Claude;
@@ -52,17 +41,8 @@ export type PdfResolution =
   | { status: 'too_large' }
   | { status: 'none' };
 
-/** Re-validate the downloaded size, then encode to a base64 PdfDocument. */
+/** Encode to a base64 PdfDocument. The size was enforced while downloading. */
 function toResolution(buffer: Buffer, document: proto.Message.IDocumentMessage): PdfResolution {
-  // A poisoned `fileLength` could understate the real bytes — re-check after
-  // download (mirror of the vision path; STRIDE Denial of Service).
-  if (buffer.length > caps().maxBytes) {
-    log.warn(
-      { bytes: buffer.length, cap: caps().maxBytes },
-      'pdf exceeds DOC_MAX_MB after download — rejecting',
-    );
-    return { status: 'too_large' };
-  }
   log.info(
     { bytes: buffer.length, pages: document.pageCount ?? null },
     'pdf ready for analysis',
@@ -82,7 +62,7 @@ function toResolution(buffer: Buffer, document: proto.Message.IDocumentMessage):
  * Caps and the mimetype allowlist are enforced on metadata BEFORE downloading.
  * Never throws — any failure degrades to `{ status: 'none' }` (a normal reply).
  */
-export async function resolveMentionPdf(sock: WASocket, msg: WAMessage): Promise<PdfResolution> {
+export async function resolveMentionPdf(msg: WAMessage): Promise<PdfResolution> {
   if (!env.DOC_ENABLED) return { status: 'none' };
 
   // A) inline PDF (with a caption tagging the bot).
@@ -92,12 +72,10 @@ export async function resolveMentionPdf(sock: WASocket, msg: WAMessage): Promise
     if (decision === 'too_large') return { status: 'too_large' };
     if (decision === 'none') return { status: 'none' };
     try {
-      const buffer = (await downloadMediaMessage(msg, 'buffer', {}, {
-        logger,
-        reuploadRequest: sock.updateMediaMessage,
-      })) as Buffer;
+      const buffer = await downloadMedia(inline, 'document', caps().maxBytes);
       return toResolution(buffer, inline);
     } catch (err) {
+      if (err instanceof MediaTooLargeError) return { status: 'too_large' };
       log.error({ err, key: msg.key }, 'inline pdf download failed');
       return { status: 'none' };
     }
@@ -110,10 +88,10 @@ export async function resolveMentionPdf(sock: WASocket, msg: WAMessage): Promise
     if (decision === 'too_large') return { status: 'too_large' };
     if (decision === 'none') return { status: 'none' };
     try {
-      const stream = await downloadContentFromMessage(quoted, 'document');
-      const buffer = await streamToBuffer(stream);
+      const buffer = await downloadMedia(quoted, 'document', caps().maxBytes);
       return toResolution(buffer, quoted);
     } catch (err) {
+      if (err instanceof MediaTooLargeError) return { status: 'too_large' };
       log.error({ err, key: msg.key }, 'quoted pdf download failed');
       return { status: 'none' };
     }

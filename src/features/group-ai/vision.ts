@@ -1,13 +1,8 @@
-import {
-  downloadContentFromMessage,
-  downloadMediaMessage,
-  type WAMessage,
-  type WASocket,
-  type proto,
-} from '@whiskeysockets/baileys';
+import type { WAMessage, proto } from '@whiskeysockets/baileys';
 import { env } from '../../config/env.js';
 import { logger } from '../../config/logger.js';
 import type { VisionImage, VisionMediaType } from '../../infra/anthropic.js';
+import { downloadMedia } from '../whatsapp/media.js';
 import { getImageMessage } from '../whatsapp/message.js';
 import { getContextInfo } from './mention.js';
 
@@ -49,12 +44,6 @@ function withinSizeCap(bytes: number, where: 'declared' | 'downloaded'): boolean
   return true;
 }
 
-async function streamToBuffer(stream: AsyncIterable<Uint8Array>): Promise<Buffer> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of stream) chunks.push(Buffer.from(chunk));
-  return Buffer.concat(chunks);
-}
-
 /** Validate the size cap, then encode to a base64 VisionImage (or null). */
 function toVisionImage(buffer: Buffer, image: proto.Message.IImageMessage): VisionImage | null {
   if (!withinSizeCap(buffer.length, 'downloaded')) return null;
@@ -72,10 +61,7 @@ function toVisionImage(buffer: Buffer, image: proto.Message.IImageMessage): Visi
  * the image is over the cap / on any download failure. Never throws — a vision
  * failure must degrade to a text-only reply, not drop the response.
  */
-export async function resolveMentionImage(
-  sock: WASocket,
-  msg: WAMessage,
-): Promise<VisionImage | null> {
+export async function resolveMentionImage(msg: WAMessage): Promise<VisionImage | null> {
   if (!env.VISION_ENABLED) return null;
 
   // A) inline image (with caption tagging the bot).
@@ -84,10 +70,7 @@ export async function resolveMentionImage(
     const declared = declaredBytes(inline.fileLength);
     if (declared !== null && !withinSizeCap(declared, 'declared')) return null;
     try {
-      const buffer = (await downloadMediaMessage(msg, 'buffer', {}, {
-        logger,
-        reuploadRequest: sock.updateMediaMessage,
-      })) as Buffer;
+      const buffer = await downloadMedia(inline, 'image', maxImageBytes());
       return toVisionImage(buffer, inline);
     } catch (err) {
       log.error({ err, key: msg.key }, 'inline image download failed');
@@ -101,8 +84,7 @@ export async function resolveMentionImage(
     const declared = declaredBytes(quoted.fileLength);
     if (declared !== null && !withinSizeCap(declared, 'declared')) return null;
     try {
-      const stream = await downloadContentFromMessage(quoted, 'image');
-      const buffer = await streamToBuffer(stream);
+      const buffer = await downloadMedia(quoted, 'image', maxImageBytes());
       return toVisionImage(buffer, quoted);
     } catch (err) {
       log.error({ err, key: msg.key }, 'quoted image download failed');

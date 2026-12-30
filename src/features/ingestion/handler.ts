@@ -19,7 +19,7 @@ const seenUnregisteredGroups = new Set<string>();
  * require extractable text OR a transcribable voice note. Idempotent on
  * `(group_jid, msg_id)`.
  */
-export async function ingestMessage(sock: WASocket, msg: WAMessage): Promise<boolean> {
+export async function ingestMessage(msg: WAMessage): Promise<boolean> {
   if (msg.key.fromMe) return false;
 
   const groupJid = msg.key.remoteJid;
@@ -41,7 +41,7 @@ export async function ingestMessage(sock: WASocket, msg: WAMessage): Promise<boo
 
   // Non-text: transcribe voice notes so audio reaches context + summaries.
   if (!content && getAudioMessage(msg.message)) {
-    const transcript = await transcribeAudio(sock, msg);
+    const transcript = await transcribeAudio(msg);
     if (transcript) {
       content = `${AUDIO_PREFIX}${transcript}`;
       messageType = 'audio';
@@ -73,7 +73,7 @@ export function registerIngestion(sock: WASocket): void {
   sock.ev.on('messages.upsert', ({ messages, type }) => {
     if (type !== 'notify') return;
     for (const msg of messages) {
-      ingestMessage(sock, msg).catch((err) => log.error({ err, key: msg.key }, 'ingestion failed'));
+      ingestMessage(msg).catch((err) => log.error({ err, key: msg.key }, 'ingestion failed'));
     }
   });
 }
