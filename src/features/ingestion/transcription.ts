@@ -1,17 +1,14 @@
-import {
-  downloadContentFromMessage,
-  downloadMediaMessage,
-  type WAMessage,
-  type WASocket,
-  type proto,
-} from '@whiskeysockets/baileys';
+import type { WAMessage, proto } from '@whiskeysockets/baileys';
 import { toFile } from 'openai';
 import { env } from '../../config/env.js';
 import { logger } from '../../config/logger.js';
 import { openai } from '../../infra/openai.js';
+import { downloadMedia } from '../whatsapp/media.js';
 import { getAudioMessage } from '../whatsapp/message.js';
 
 const log = logger.child({ module: 'stt' });
+/** The most the transcription API accepts. */
+const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
 
 /** Whether STT is usable this process (feature on + client constructed). */
 function sttReady(): boolean {
@@ -29,12 +26,6 @@ function withinDurationCap(audio: proto.Message.IAudioMessage): boolean {
     return false;
   }
   return true;
-}
-
-async function streamToBuffer(stream: AsyncIterable<Uint8Array>): Promise<Buffer> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of stream) chunks.push(Buffer.from(chunk));
-  return Buffer.concat(chunks);
 }
 
 /** Send an audio buffer to OpenAI and return the trimmed transcript, or null. */
@@ -56,17 +47,14 @@ async function transcribeBuffer(buffer: Buffer, mimetype: string | null): Promis
  * transcript text, or null when not audio / STT disabled / over the cap / on
  * failure. Never throws — a transcription failure must not break ingestion.
  */
-export async function transcribeAudio(sock: WASocket, msg: WAMessage): Promise<string | null> {
+export async function transcribeAudio(msg: WAMessage): Promise<string | null> {
   if (!sttReady()) return null;
   const audio = getAudioMessage(msg.message);
   if (!audio) return null;
   if (!withinDurationCap(audio)) return null;
 
   try {
-    const buffer = (await downloadMediaMessage(msg, 'buffer', {}, {
-      logger,
-      reuploadRequest: sock.updateMediaMessage,
-    })) as Buffer;
+    const buffer = await downloadMedia(audio, 'audio', MAX_AUDIO_BYTES);
     return await transcribeBuffer(buffer, audio.mimetype ?? null);
   } catch (err) {
     log.error({ err, key: msg.key }, 'audio transcription failed');
@@ -76,7 +64,6 @@ export async function transcribeAudio(sock: WASocket, msg: WAMessage): Promise<s
 
 /**
  * Transcribe an `audioMessage` lifted from a quoted reply (group-ai focus).
- * Uses `downloadContentFromMessage` since a quoted message has no own `key`.
  * Never throws.
  */
 export async function transcribeQuotedAudio(
@@ -86,8 +73,7 @@ export async function transcribeQuotedAudio(
   if (!withinDurationCap(audio)) return null;
 
   try {
-    const stream = await downloadContentFromMessage(audio, 'audio');
-    const buffer = await streamToBuffer(stream);
+    const buffer = await downloadMedia(audio, 'audio', MAX_AUDIO_BYTES);
     return await transcribeBuffer(buffer, audio.mimetype ?? null);
   } catch (err) {
     log.error({ err }, 'quoted audio transcription failed');

@@ -134,8 +134,8 @@ export async function handleMention(sock: WASocket, msg: WAMessage): Promise<voi
 
   // An image or a PDF the bot is tagged on (inline caption or quoted reply) is
   // fetched on demand — both are mention-only, never ingested (SPEC Slice C).
-  const image = await resolveMentionImage(sock, msg);
-  const pdf = await resolveMentionPdf(sock, msg);
+  const image = await resolveMentionImage(msg);
+  const pdf = await resolveMentionPdf(msg);
   // A PDF over the size/page cap can't be read — tell the user instead of
   // silently dropping it (and skip the Claude call entirely to save tokens).
   if (pdf.status === 'too_large') {

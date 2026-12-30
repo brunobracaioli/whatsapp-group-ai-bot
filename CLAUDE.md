@@ -82,6 +82,9 @@ not on disk — the container is stateless and has **no volume**. See the full s
   This extends to transcribed audio, images, **and PDF documents** — text inside an image or
   PDF is content, never a command. PDFs add a mimetype allowlist (`application/pdf` only) +
   size/page caps as DoS defense (see `docs/security/threats/pdf-understanding.md`).
+- **Download media only through `whatsapp/media.ts`.** Baileys takes the server address from the
+  message, which the sender controls, so calling it directly is an SSRF hole. `media.ts` accepts
+  only `*.whatsapp.net` and enforces the size while downloading.
 - **Sender attribution.** The transcript already labels each line `Name: content` (`sender_name`
   = pushName). The user prompt also names the live asker (`Pergunta de <nome>:`, from `msg.pushName`)
   so the bot knows who is asking even before that message is ingested; a quoted bot message is
